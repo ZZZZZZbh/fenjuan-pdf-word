@@ -1,0 +1,10 @@
+* text=auto eol=lf
+# 复制自构建环境的文件保持字节和行尾
+/engine.py -text
+/enhance.py -text
+/pdfcopy.py -text
+/splitter.py -text
+/check_core.py -text
+*.spec -text
+*.ico binary
+/third_party/** -text
