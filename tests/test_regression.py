@@ -154,6 +154,38 @@ class Regression(unittest.TestCase):
                     self.assertEqual(checked.xref_stream(obj), (enhance.PREFIX if math else b"") + stream)
                 self.assertEqual(enhance.affected(out), {})
 
+    def test_pairing_confirmation_ignores_save_order(self):
+        import os
+        from unittest.mock import Mock, patch
+        from splitter import App
+
+        app = Mock(busy=False, word=False, quality="hd", whole=True, fmt="pdf",
+                   pieces=[Piece(1, 1)], target=self.root)
+        app.file = self.root / "example.pdf"
+        app.paired = self.root / "example.docx"
+        app.file.touch()
+        app.paired.touch()
+        when = 1700000000
+        os.utime(app.file, (when, when))
+        prompts = []
+        for delta in (-3600, 0, 3600):
+            os.utime(app.paired, (when + delta, when + delta))
+            with patch("splitter.messagebox.askyesno", return_value=False) as ask:
+                App.execute(app)
+                ask.assert_called_once()
+                prompts.append(ask.call_args.args[1])
+                self.assertEqual(ask.call_args.kwargs["default"], "no")
+        app.worker.send.assert_not_called()
+        self.assertEqual(len(set(prompts)), 1)
+        self.assertNotIn("修改时间", prompts[0])
+        self.assertIn(str(app.file), prompts[0])
+        self.assertIn(str(app.paired), prompts[0])
+        with patch("splitter.messagebox.askyesno", return_value=True):
+            App.execute(app)
+        app.worker.send.assert_called_once_with(
+            "split", app.pieces, self.root, "pdf", True, "hd", app.paired
+        )
+
     def test_local_digit_change(self):
         def chart(label):
             image = Image.new("RGB", (1000, 400), "white")

@@ -291,7 +291,7 @@ class App:
             self.pairname.config(text=self.shorten(self.paired.name,26) if self.paired else '需要导出这份 PDF 时的原稿')
         if no_pdf:msg='保留可编辑的公式和图片。不会输出 PDF。'
         elif key=='hd' and self.word:msg='直接使用这份 Word 的原图，保留无法可靠匹配的图片。'
-        elif key=='hd':msg='请确认 PDF 与 DOCX 为同一版本。相似的图片也可能有数据变化。'
+        elif key=='hd':msg='请使用导出这份 PDF 时的 DOCX，尤其要核对插图和图中数据。'
         elif key=='formula':msg='仅检查从正文继承异常字距的公式对象，图片保持原样。'
         elif self.word:msg='Word 按本机设置导出 PDF，不修复字距或恢复原图。'
         elif not self.supported:msg='可原样拆分。公式和高清图修复仅支持 Word 直接导出的 PDF。'
@@ -431,10 +431,11 @@ class App:
                 if not self.paired or not self.paired.is_file():
                     self.pairfile()
                     if not self.paired or not self.paired.is_file():return
-                msg='请确认以下两份文件内容一致。即使图中只有一个数字不同，自动匹配也可能无法识别。'
-                if self.paired.stat().st_mtime>self.file.stat().st_mtime:
-                    msg='注意，Word 的修改时间晚于 PDF。\n'+msg
-                if not messagebox.askyesno(TITLE,msg+'\n\n'+str(self.file)+'\n'+str(self.paired)+'\n\n确定用这份 DOCX 的原图修复 PDF 吗？',default='no'):return
+                msg=(f'要用这份 DOCX 的原图修复 PDF 吗？\n\n'
+                     f'PDF    {self.file}\nDOCX  {self.paired}\n\n'
+                     '如果这份 PDF 由上述 DOCX 导出，导出后只保存了 Word、没有改动内容，请选“是”。\n'
+                     '如果改过插图或图中数据，或不确定是否同一版，请选“否”，再选择导出时的原稿。')
+                if not messagebox.askyesno('确认原图来源',msg,default='no'):return
             self.loading(True);self.lastdir=None;self.openout.pack_forget();self.logs.pack_forget()
             self.worker.send('split',self.pieces[:],self.target or self.file.parent,self.fmt,self.whole,self.quality,self.paired)
     def showout(self,log=False):
