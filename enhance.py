@@ -422,8 +422,66 @@ def verify_pages(src,dest,hits,progress):
             raise RuntimeError("公式字距指令未通过复核。")
     return links
 
-def size_str(size):
-    return " × ".join(map(str,size))
+# 全角数字与全角空格在常用中文字体中等宽，文件名和状态不参与尺寸对齐。
+_FULL_DIGITS = str.maketrans("0123456789 ", "０１２３４５６７８９\u3000")
+
+
+def change_text(before, after):
+    if before == after:
+        return "1.00 倍（不变）"
+    ratio = after / before
+    percent = (after - before) * 100 / before
+    # 小幅变化自动增加小数位，避免非零增量显示成 1.00 倍或 +0.0%。
+    digits = max(2, 2 - math.floor(math.log10(abs(percent))))
+    return f"{ratio:.{digits}f} 倍（{percent:+.{max(1, digits-2)}f}%）"
+
+
+
+def image_detail_lines(targets):
+    # 未采用的候选图仅供排查，不能用它计算输出像素和倍率。
+    pairs = [(t, t.source.size if t.write else t.size) for t in targets]
+    sizes = [t.size for t in targets]
+    for t in targets:
+        if t.source:
+            sizes.extend((t.source.original, t.source.size))
+    width, height = (max(len(str(n)) for n in axis) for axis in zip(*sizes))
+
+    def dimensions(size):
+        w, h = size
+        return f"{w:>{width}} × {h:>{height}}".translate(_FULL_DIGITS)
+
+    def pdf_line(label, size, points):
+        ppi = f"{size[0] * 72 / points:.1f} PPI" if points > 0 else "PPI 未知"
+        return f"  {label}  {dimensions(size)}    {ppi}"
+
+    increased = sum(math.prod(out) > math.prod(t.size) for t, out in pairs)
+    decreased = sum(math.prod(out) < math.prod(t.size) for t, out in pairs)
+    yield f"按总像素统计   增加 {increased} 张，持平 {len(pairs)-increased-decreased} 张，减少 {decreased} 张。"
+    yield "输入和输出均为 PDF，原稿指 Word。尺寸为宽 × 高，单位为像素。"
+    yield "倍率为输出 ÷ 输入，括号内为增幅。横向 PPI 按相同排版宽度比较，总像素为宽 × 高。"
+    yield "像素倍率不等于视觉清晰度的提升倍数。跳过的图片保留输入像素。"
+    for t, out in pairs:
+        src = t.source
+        points = t.frame[0]
+        yield ""
+        state = "未配对，保留原图" if t.state == "待匹配" else t.state
+        yield f"第 {t.page} 页  ·  PDF 对象 {t.ref}  ·  {state}"
+        yield pdf_line("输入像素", t.size, points)
+        yield pdf_line("输出像素", out, points)
+        if src:
+            crop = "    已裁剪" if src.cropped else ""
+            candidate = "（候选图，未采用）" if not t.accepted else ""
+            name = " ".join(Path(src.name).name.splitlines()).replace("\t", " ")
+            yield f"  原稿全图  {dimensions(src.original)}    {name}{candidate}"
+            yield f"  原稿可见  {dimensions(src.size)}{crop}"
+        else:
+            yield "  原稿图片  未确认匹配"
+        horizontal = change_text(t.size[0], out[0]) if points > 0 else "无法计算"
+        area = change_text(math.prod(t.size), math.prod(out))
+        yield f"  横向 PPI  {horizontal}    总像素  {area}"
+        score = f"{t.score:.5f}" if src or t.score else "—"
+        yield f"  相似度    {score}"
+
 
 def emit_report(pdf,word,hp,hw,output,src,hits,fpages,targets,notes,links):
     qty=collections.Counter(t.state for t in targets)
@@ -441,7 +499,7 @@ def emit_report(pdf,word,hp,hw,output,src,hits,fpages,targets,notes,links):
         stats += [f"恢复分辨率 {qty['恢复分辨率']} 张，同尺寸替换 {qty['恢复同尺寸原图']} 张。"
                   f"全尺寸 RGBA 像素校验通过 {len(known)} 张，其中含裁剪 {sum(t.source.cropped for t in known)} 张。",
                   "原图指 DOCX 内保存的图片。裁剪按照 Word 可见范围取整到像素。PPI 按 PDF 图片横向排版宽度计算。"]
-        raised=[t for t in known if t.state=="恢复分辨率"]
+        raised=[t for t in known if t.state=="恢复分辨率" and t.frame[0]>0]
         if raised:
             med=lambda seq:float(np.median(list(seq)))
             stats.append(f"恢复分辨率的插图横向 PPI 中位数由 {med(t.size[0]*72/t.frame[0] for t in raised):.1f} 提升至 "
@@ -456,15 +514,7 @@ def emit_report(pdf,word,hp,hw,output,src,hits,fpages,targets,notes,links):
     if output:stats+=["输出 PDF 的 SHA-256   "+sha(output)]
     if notes:stats+=["","未纳入的 Word 图片引用",*notes]
     if targets:
-        stats+=["","插图核对明细",
-                "页码\tPDF对象\tWord图片\tWord全图\tWord可见像素\t输入PDF像素\t输出PDF像素\tPPI前/后\t相似度\t结果"]
-        for t in targets:
-            s=t.source
-            end=s.size if t.write else t.size
-            ppi=f"{t.size[0]*72/t.frame[0]:.1f} / {end[0]*72/t.frame[0]:.1f}" if t.frame[0] else "—"
-            stats.append("\t".join([str(t.page),str(t.ref),Path(s.name).name if s else "—",
-                      size_str(s.original) if s else "—",size_str(s.size) if s else "—",size_str(t.size),
-                      size_str(end),ppi,f"{t.score:.5f}",t.state]))
+        stats += ["", "插图核对明细", *image_detail_lines(targets)]
     return summary,"Word PDF  |  公式字距与插图复核记录\n\n"+"\n".join(stats)+"\n"
 
 
